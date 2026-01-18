@@ -1,36 +1,164 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Vendor Database
 
-## Getting Started
+A separate Convex project that simulates external vendor APIs for the Visual Inventory Search application.
 
-First, run the development server:
+## Overview
+
+This project provides:
+- **3 vendor tables** (`vendor_a`, `vendor_b`, `vendor_c`) with the same schema as `vendor_products`
+- **HTTP APIs** for fetching vendors and searching products
+- **Admin UI** for seeding data and testing APIs
+
+## Setup
+
+### 1. Install dependencies
+
+```bash
+npm install
+```
+
+### 2. Set up Convex
+
+```bash
+# Create a new Convex project
+npx convex dev --once --configure=new
+```
+
+This will create a new Convex deployment and generate the required files.
+
+### 3. Configure environment variables
+
+Create a `.env.local` file:
+
+```bash
+cp .env.example .env.local
+```
+
+Update the values:
+- `NEXT_PUBLIC_CONVEX_URL` - Your Convex deployment URL (set automatically by Convex)
+- `VOYAGE_API_KEY` - Your Voyage AI API key for generating embeddings
+
+Add `VOYAGE_API_KEY` to your Convex dashboard environment variables as well.
+
+### 4. Run the development server
 
 ```bash
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+This starts both Convex and Next.js in development mode.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## API Endpoints
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+### GET /api/vendors
 
-## Learn More
+Returns a list of all vendors with their product counts.
 
-To learn more about Next.js, take a look at the following resources:
+**Response:**
+```json
+{
+  "vendors": [
+    {
+      "id": "vendor_a",
+      "name": "Vendor A",
+      "contact": "+91-9876543210",
+      "productCount": 33
+    }
+  ]
+}
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+### POST /api/search/:vendorId
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Search products by embedding vector.
 
-## Deploy on Vercel
+**Request:**
+```json
+{
+  "embedding": [0.123, -0.456, ...],
+  "limit": 10
+}
+```
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+**Response:**
+```json
+{
+  "vendorId": "vendor_a",
+  "vendorName": "Vendor A",
+  "results": [
+    {
+      "sku": "SKU-001",
+      "name": "Product Name",
+      "price": 100,
+      "unit": "sq.ft",
+      "stock": 50,
+      "imageUrl": "https://...",
+      "attributes": {
+        "category": "Tiles",
+        "color": "Beige",
+        "material": "Ceramic",
+        "finish": "Polished"
+      },
+      "_score": 0.89
+    }
+  ]
+}
+```
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Seeding Data
+
+1. Open the admin UI at `http://localhost:3000`
+2. Select a vendor from the dropdown
+3. Upload a CSV file with the following columns:
+   - `sku` - Product SKU
+   - `name` - Product name
+   - `price` - Price (number)
+   - `unit` - Unit of measurement
+   - `stock` - Stock quantity (number)
+   - `imageUrl` - Product image URL
+   - `category` - Product category
+   - `color` - Product color
+   - `material` - Product material
+   - `finish` - Product finish
+4. Click "Start Seeding"
+
+**Note:** Seeding includes a 21-second delay between products to handle Voyage AI rate limits.
+
+## CSV Format Example
+
+```csv
+sku,name,price,unit,stock,imageUrl,category,color,material,finish
+TILE-001,Beige Marble Tile,85,sq.ft,500,https://example.com/tile1.jpg,Tiles,Beige,Ceramic,Polished
+TILE-002,Grey Granite Tile,120,sq.ft,300,https://example.com/tile2.jpg,Tiles,Grey,Granite,Matte
+```
+
+## Tech Stack
+
+- **Next.js 16** - React framework
+- **Tailwind CSS v4** - Styling
+- **Convex** - Backend database and functions
+- **Voyage AI** - Multimodal embeddings (1024 dimensions)
+
+## Project Structure
+
+```
+vendor-database/
+├── convex/
+│   ├── schema.ts      # Database schema
+│   ├── vendors.ts     # Vendor CRUD operations
+│   ├── search.ts      # Vector search functions
+│   ├── seed.ts        # Seeding with embedding generation
+│   └── http.ts        # HTTP API endpoints
+├── src/
+│   ├── app/
+│   │   ├── page.tsx   # Main dashboard
+│   │   └── api/seed/  # Seeding API route
+│   ├── components/
+│   │   ├── VendorSelector.tsx
+│   │   ├── SeedPanel.tsx
+│   │   ├── DataView.tsx
+│   │   └── ApiTester.tsx
+│   └── lib/
+│       └── utils.ts   # Utilities and types
+└── package.json
+```
