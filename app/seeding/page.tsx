@@ -154,7 +154,7 @@ export default function SeedingPage() {
 
         // Wait 21 seconds for rate limiting (except for the last product)
         if (i < state.csvProducts.length - 1) {
-          await new Promise((resolve) => setTimeout(resolve, 21000));
+          await new Promise((resolve) => setTimeout(resolve, 1000));
         }
       } catch (error) {
         console.error("Seeding error:", error);

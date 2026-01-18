@@ -7,19 +7,22 @@ export type VendorTable = "vendor_a" | "vendor_b" | "vendor_c";
 // Static vendor information
 const VENDOR_METADATA: Record<
   VendorTable,
-  { name: string; contact: string }
+  { name: string; contact: string; phone: string }
 > = {
   vendor_a: {
     name: "Vendor A",
     contact: "+91-9876543210",
+    phone: "+919876543210",
   },
   vendor_b: {
     name: "Vendor B",
     contact: "+91-9876543211",
+    phone: "+919876543211",
   },
   vendor_c: {
     name: "Vendor C",
     contact: "+91-9876543212",
+    phone: "+919876543212",
   },
 };
 
@@ -69,6 +72,7 @@ const productValidator = v.object({
   vendorId: v.string(),
   vendorName: v.string(),
   vendorContact: v.string(),
+  vendorPhone: v.optional(v.string()),
   sku: v.string(),
   name: v.string(),
   price: v.number(),
@@ -82,6 +86,12 @@ const productValidator = v.object({
     material: v.string(),
     finish: v.string(),
   }),
+  // NLP fields
+  description: v.optional(v.string()),
+  tags: v.optional(v.array(v.string())),
+  priceRange: v.optional(v.string()),
+  applications: v.optional(v.array(v.string())),
+  style: v.optional(v.string()),
 });
 
 // Get all products for a specific vendor
@@ -145,6 +155,7 @@ export const addProduct = mutation({
     vendorId: v.string(),
     vendorName: v.string(),
     vendorContact: v.string(),
+    vendorPhone: v.optional(v.string()),
     sku: v.string(),
     name: v.string(),
     price: v.number(),
@@ -158,6 +169,12 @@ export const addProduct = mutation({
       material: v.string(),
       finish: v.string(),
     }),
+    // NLP fields
+    description: v.optional(v.string()),
+    tags: v.optional(v.array(v.string())),
+    priceRange: v.optional(v.string()),
+    applications: v.optional(v.array(v.string())),
+    style: v.optional(v.string()),
   },
   returns: v.string(),
   handler: async (ctx, args) => {

@@ -6,6 +6,7 @@ const productValidator = {
   vendorId: v.string(),
   vendorName: v.string(),
   vendorContact: v.string(),
+  vendorPhone: v.optional(v.string()),
   sku: v.string(),
   name: v.string(),
   price: v.number(),
@@ -19,6 +20,12 @@ const productValidator = {
     material: v.string(),
     finish: v.string(),
   }),
+  // NLP fields for enhanced search
+  description: v.optional(v.string()),
+  tags: v.optional(v.array(v.string())),
+  priceRange: v.optional(v.string()),
+  applications: v.optional(v.array(v.string())),
+  style: v.optional(v.string()),
 };
 
 // Order status enum

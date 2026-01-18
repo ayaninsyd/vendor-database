@@ -273,3 +273,417 @@ export const searchVendorC = query({
     return searchVendorProducts(ctx, "vendor_c", args.embedding, minZScore);
   },
 });
+
+// ============================================================
+// NLP FILTER-BASED SEARCH (for text/attribute-based queries)
+// Searches across all 3 vendor tables
+// ============================================================
+
+// Helper: Check if a string matches any variant (handles plurals, case)
+function matchesVariant(value: string | undefined, searchTerm: string): boolean {
+  if (!value) return false;
+  const valueLower = value.toLowerCase();
+  const termLower = searchTerm.toLowerCase();
+
+  // Create variants: original, with 's', without 's'
+  const variants = [
+    termLower,
+    termLower + "s",
+    termLower.replace(/s$/, ""),
+    termLower.replace(/ies$/, "y"), // e.g., "categories" -> "category"
+  ];
+
+  return variants.some(v => valueLower.includes(v) || v.includes(valueLower));
+}
+
+// Helper: Build searchable text from product
+function getSearchableText(p: {
+  name: string;
+  description?: string;
+  vendorName: string;
+  attributes: { category: string; color: string; material: string; finish: string };
+  tags?: string[];
+  applications?: string[];
+  style?: string;
+  priceRange?: string;
+}): string {
+  return [
+    p.name,
+    p.description || "",
+    p.vendorName,
+    p.attributes.category,
+    p.attributes.color,
+    p.attributes.material,
+    p.attributes.finish,
+    ...(p.tags || []),
+    ...(p.applications || []),
+    p.style || "",
+    p.priceRange || "",
+  ].join(" ").toLowerCase();
+}
+
+// Helper: Strict match for mandatory filters
+function strictMatch(value: string | undefined, searchTerm: string): boolean {
+  if (!value) return false;
+  const valueLower = value.toLowerCase().trim();
+  const termLower = searchTerm.toLowerCase().trim();
+
+  // Exact match
+  if (valueLower === termLower) return true;
+
+  // Check if the value contains the term as a whole word
+  const wordBoundaryRegex = new RegExp(`\\b${termLower}\\b`, 'i');
+  if (wordBoundaryRegex.test(valueLower)) return true;
+
+  // Check if term contains value
+  if (termLower.includes(valueLower) || valueLower.includes(termLower)) return true;
+
+  return false;
+}
+
+// Search a single vendor table by filters
+async function searchVendorByFilters(
+  ctx: any,
+  tableName: "vendor_a" | "vendor_b" | "vendor_c",
+  args: {
+    vendorId?: string;
+    vendorName?: string;
+    color?: string;
+    material?: string;
+    finish?: string;
+    category?: string;
+    minPrice?: number;
+    maxPrice?: number;
+    priceRange?: string;
+    style?: string;
+    applications?: string[];
+    tags?: string[];
+    inStockOnly?: boolean;
+    searchText?: string;
+    mandatoryFilters?: string[];
+  }
+) {
+  const mandatoryFilters = args.mandatoryFilters ?? [];
+  const allProducts = await ctx.db.query(tableName).collect();
+
+  if (allProducts.length === 0) {
+    return [];
+  }
+
+  // First pass: Filter products that MUST match mandatory filters
+  const filteredProducts = allProducts.filter((p: any) => {
+    // Check each mandatory filter - ALL must match
+    for (const filter of mandatoryFilters) {
+      switch (filter) {
+        case "category":
+          if (args.category) {
+            const hasMatch = strictMatch(p.attributes.category, args.category);
+            if (!hasMatch) return false;
+          }
+          break;
+        case "material":
+          if (args.material) {
+            const hasMatch = strictMatch(p.attributes.material, args.material);
+            if (!hasMatch) return false;
+          }
+          break;
+        case "vendorName":
+          if (args.vendorName) {
+            const hasMatch = strictMatch(p.vendorName, args.vendorName);
+            if (!hasMatch) return false;
+          }
+          break;
+        case "color":
+          if (args.color) {
+            const hasMatch = strictMatch(p.attributes.color, args.color);
+            if (!hasMatch) return false;
+          }
+          break;
+        case "finish":
+          if (args.finish) {
+            const hasMatch = strictMatch(p.attributes.finish, args.finish);
+            if (!hasMatch) return false;
+          }
+          break;
+      }
+    }
+    return true;
+  });
+
+  // If mandatory filters resulted in no matches, return empty
+  if (mandatoryFilters.length > 0 && filteredProducts.length === 0) {
+    return [];
+  }
+
+  // Second pass: Score remaining products based on optional filters
+  const scoredProducts = filteredProducts.map((p: any) => {
+    let score = 0;
+    let matchedFilters = 0;
+    let totalFilters = 0;
+    const searchableText = getSearchableText(p);
+
+    // Vendor ID (exact match)
+    if (args.vendorId) {
+      totalFilters++;
+      if (p.vendorId === args.vendorId) {
+        score += 10;
+        matchedFilters++;
+      }
+    }
+
+    // Vendor name
+    if (args.vendorName && !mandatoryFilters.includes("vendorName")) {
+      totalFilters++;
+      if (matchesVariant(p.vendorName, args.vendorName)) {
+        score += 10;
+        matchedFilters++;
+      }
+    } else if (args.vendorName && mandatoryFilters.includes("vendorName")) {
+      score += 12;
+      matchedFilters++;
+      totalFilters++;
+    }
+
+    // Color
+    if (args.color && !mandatoryFilters.includes("color")) {
+      totalFilters++;
+      if (matchesVariant(p.attributes.color, args.color) ||
+          searchableText.includes(args.color.toLowerCase())) {
+        score += 8;
+        matchedFilters++;
+      }
+    } else if (args.color && mandatoryFilters.includes("color")) {
+      score += 10;
+      matchedFilters++;
+      totalFilters++;
+    }
+
+    // Material
+    if (args.material && !mandatoryFilters.includes("material")) {
+      totalFilters++;
+      if (matchesVariant(p.attributes.material, args.material) ||
+          searchableText.includes(args.material.toLowerCase())) {
+        score += 10;
+        matchedFilters++;
+      }
+    } else if (args.material && mandatoryFilters.includes("material")) {
+      score += 12;
+      matchedFilters++;
+      totalFilters++;
+    }
+
+    // Finish
+    if (args.finish && !mandatoryFilters.includes("finish")) {
+      totalFilters++;
+      if (matchesVariant(p.attributes.finish, args.finish) ||
+          searchableText.includes(args.finish.toLowerCase())) {
+        score += 6;
+        matchedFilters++;
+      }
+    } else if (args.finish && mandatoryFilters.includes("finish")) {
+      score += 8;
+      matchedFilters++;
+      totalFilters++;
+    }
+
+    // Category
+    if (args.category && !mandatoryFilters.includes("category")) {
+      totalFilters++;
+      if (matchesVariant(p.attributes.category, args.category) ||
+          searchableText.includes(args.category.toLowerCase())) {
+        score += 10;
+        matchedFilters++;
+      }
+    } else if (args.category && mandatoryFilters.includes("category")) {
+      score += 12;
+      matchedFilters++;
+      totalFilters++;
+    }
+
+    // Price range filters
+    if (args.minPrice !== undefined) {
+      totalFilters++;
+      if (p.price >= args.minPrice) {
+        score += 5;
+        matchedFilters++;
+      }
+    }
+
+    if (args.maxPrice !== undefined) {
+      totalFilters++;
+      if (p.price <= args.maxPrice) {
+        score += 5;
+        matchedFilters++;
+      }
+    }
+
+    // Price range label
+    if (args.priceRange) {
+      totalFilters++;
+      if (p.priceRange && matchesVariant(p.priceRange, args.priceRange)) {
+        score += 6;
+        matchedFilters++;
+      } else if (searchableText.includes(args.priceRange.toLowerCase())) {
+        score += 3;
+        matchedFilters++;
+      }
+    }
+
+    // Style
+    if (args.style) {
+      totalFilters++;
+      if (matchesVariant(p.style, args.style) ||
+          searchableText.includes(args.style.toLowerCase())) {
+        score += 6;
+        matchedFilters++;
+      }
+    }
+
+    // Applications
+    if (args.applications && args.applications.length > 0) {
+      totalFilters++;
+      const appMatches = args.applications.filter((app: string) =>
+        (p.applications && p.applications.some((pApp: string) => matchesVariant(pApp, app))) ||
+        searchableText.includes(app.toLowerCase())
+      );
+      if (appMatches.length > 0) {
+        score += 6 * (appMatches.length / args.applications.length);
+        matchedFilters++;
+      }
+    }
+
+    // Tags
+    if (args.tags && args.tags.length > 0) {
+      totalFilters++;
+      const tagMatches = args.tags.filter((tag: string) =>
+        (p.tags && p.tags.some((pTag: string) => matchesVariant(pTag, tag))) ||
+        searchableText.includes(tag.toLowerCase())
+      );
+      if (tagMatches.length > 0) {
+        score += 5 * (tagMatches.length / args.tags.length);
+        matchedFilters++;
+      }
+    }
+
+    // Stock filter (strict)
+    if (args.inStockOnly) {
+      totalFilters++;
+      if (p.stock > 0) {
+        score += 3;
+        matchedFilters++;
+      } else {
+        score -= 100;
+      }
+    }
+
+    // Free text search
+    if (args.searchText) {
+      const searchTerms = args.searchText.toLowerCase().split(/\s+/).filter((t: string) => t.length > 2);
+      const matchedTerms = searchTerms.filter((term: string) =>
+        searchableText.includes(term) ||
+        matchesVariant(p.name, term) ||
+        matchesVariant(p.attributes.material, term) ||
+        matchesVariant(p.attributes.category, term)
+      );
+
+      if (matchedTerms.length > 0) {
+        const matchRatio = matchedTerms.length / searchTerms.length;
+        score += 8 * matchRatio;
+        if (matchRatio === 1) {
+          score += 10;
+        }
+        matchedFilters++;
+      }
+      totalFilters++;
+    }
+
+    const matchPercentage = totalFilters > 0 ? matchedFilters / totalFilters : 1;
+
+    return {
+      _id: p._id as string,
+      sku: p.sku,
+      name: p.name,
+      price: p.price,
+      unit: p.unit,
+      stock: p.stock,
+      imageUrl: p.imageUrl,
+      attributes: p.attributes,
+      vendorId: p.vendorId,
+      vendorName: p.vendorName,
+      vendorContact: p.vendorContact,
+      vendorPhone: p.vendorPhone,
+      description: p.description,
+      tags: p.tags,
+      priceRange: p.priceRange,
+      applications: p.applications,
+      style: p.style,
+      vendorTable: tableName,
+      _score: score,
+      _matchedFilters: matchedFilters,
+      _totalFilters: totalFilters,
+      _matchPercentage: matchPercentage,
+    };
+  });
+
+  return scoredProducts;
+}
+
+// NLP search across all vendor tables
+export const searchByFilters = query({
+  args: {
+    vendorId: v.optional(v.string()),
+    vendorName: v.optional(v.string()),
+    color: v.optional(v.string()),
+    material: v.optional(v.string()),
+    finish: v.optional(v.string()),
+    category: v.optional(v.string()),
+    minPrice: v.optional(v.number()),
+    maxPrice: v.optional(v.number()),
+    priceRange: v.optional(v.string()),
+    style: v.optional(v.string()),
+    applications: v.optional(v.array(v.string())),
+    tags: v.optional(v.array(v.string())),
+    inStockOnly: v.optional(v.boolean()),
+    searchText: v.optional(v.string()),
+    mandatoryFilters: v.optional(v.array(v.string())),
+    limit: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const limit = args.limit ?? 20;
+
+    // Search all 3 vendor tables
+    const [resultsA, resultsB, resultsC] = await Promise.all([
+      searchVendorByFilters(ctx, "vendor_a", args),
+      searchVendorByFilters(ctx, "vendor_b", args),
+      searchVendorByFilters(ctx, "vendor_c", args),
+    ]);
+
+    // Combine all results
+    const allResults = [...resultsA, ...resultsB, ...resultsC];
+
+    // Check if any filters were provided
+    const hasFilters = args.vendorId || args.vendorName || args.color ||
+                       args.material || args.finish || args.category ||
+                       args.minPrice !== undefined || args.maxPrice !== undefined ||
+                       args.priceRange || args.style ||
+                       (args.applications && args.applications.length > 0) ||
+                       (args.tags && args.tags.length > 0) || args.searchText;
+
+    let results = allResults;
+
+    if (hasFilters) {
+      // For non-mandatory searches, require minimum score threshold
+      const mandatoryFilters = args.mandatoryFilters ?? [];
+      const minScore = mandatoryFilters.length > 0 ? 0 : 5;
+      results = allResults.filter(p => p._score >= minScore);
+    }
+
+    // Sort by score (highest first), then by price
+    results.sort((a, b) => {
+      if (b._score !== a._score) return b._score - a._score;
+      return a.price - b.price;
+    });
+
+    return results.slice(0, limit);
+  },
+});
